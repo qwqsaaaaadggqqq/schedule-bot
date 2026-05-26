@@ -51,12 +51,12 @@ def format_lesson(l):
     room = f" (каб. {l['room']})" if l['room'] else " (каб. ?)"
     subgroup = f" [Подгр. {l['subgroup']}]" if l.get('subgroup') and l['subgroup'] != "0" else ""
     teacher = f" {l['teacher']}" if l['teacher'] else ""
-    # Формат: 1 пара: БЖД (каб. 222) Симоненко С.И.
+    # Итоговый формат: 1 пара: БЖД (каб. 222) Симоненко С.И.
     return f"{l['pair_number']} пара: {l['subject']}{subgroup}{room}{teacher}"
 
 async def delete_old_messages():
     global sent_messages
-    logger.info("Удаление старых сообщений...")
+    logger.info("Удаление вчерашних сообщений...")
     for chat_msg in list(sent_messages):
         try:
             chat_id, message_id = map(int, chat_msg.split(":"))
@@ -81,22 +81,19 @@ async def send_full_schedule():
             sent_messages.add(f"{chat_id}:{sent_msg.message_id}")
             save_data(SENT_MESSAGES_FILE, sent_messages)
         except Exception as e:
-            logger.error(f"Ошибка отправки в {chat_id}: {e}")
+            logger.error(f"Ошибка отправки: {e}")
 
 async def schedule_daily_jobs():
     now_msk = datetime.now(MSK)
     lessons = get_schedule_for_date(now_msk.date())
     
-    # Очистка старых задач на сегодня
     for job in scheduler.get_jobs():
         if job.id == "daily_schedule":
             scheduler.remove_job(job.id)
             
     if not lessons:
-        logger.info("Пар на сегодня не найдено.")
         return
 
-    # Берем первую пару дня
     first_lesson = lessons[0]
     pair_time_str = PAIR_TIMES.get(first_lesson['pair_number'])
     if not pair_time_str:
@@ -108,52 +105,51 @@ async def schedule_daily_jobs():
     
     if notification_dt > now_msk:
         scheduler.add_job(send_full_schedule, "date", run_date=notification_dt, id="daily_schedule")
-        logger.info(f"Уведомление запланировано на {notification_dt}")
+        logger.info(f"Запланировано уведомление на {notification_dt}")
 
 @dp.message(Command("start"))
 async def cmd_start(message: types.Message):
     chats.add(message.chat.id)
     save_data(CHATS_FILE, chats)
-    await message.answer(f"Бот запущен! Расписание группы {GROUP_NAME} будет приходить за 30 минут до первой пары.")
+    await message.answer(f"Бот запущен! Расписание группы {GROUP_NAME} будет приходить за 30 минут до начала первой пары.")
 
 @dp.message(Command("today"))
 async def cmd_today(message: types.Message):
     now_msk = datetime.now(MSK)
     lessons = get_schedule_for_date(now_msk.date())
     if not lessons:
-        await message.answer("На сегодня пар не найдено!")
+        await message.answer("На сегодня пар нет!")
         return
     response = f"Расписание на сегодня ({now_msk.strftime('%d.%m.%Y')}):\n\n"
     response += "\n".join([format_lesson(l) for l in lessons])
     await message.answer(response)
 
+# Функция для создания веб-сервера
 async def handle_health_check(request):
-    return web.Response(text="Bot is alive!")
+    return web.Response(text="Bot is running!")
 
 async def main():
-    # Задачи по расписанию: проверка в 00:01 и удаление в 20:00 по МСК
+    # Запуск планировщика задач
     scheduler.add_job(schedule_daily_jobs, "cron", hour=0, minute=1)
     scheduler.add_job(delete_old_messages, "cron", hour=20, minute=0)
-    
-    # Первичная проверка при запуске
     await schedule_daily_jobs()
     scheduler.start()
     
-    # Запуск веб-сервера для Render
+    # Создание и запуск веб-сервера (критично для Render)
     app = web.Application()
     app.router.add_get("/", handle_health_check)
     runner = web.AppRunner(app)
     await runner.setup()
     
-    # Render предоставляет порт через переменную окружения PORT
     port = int(os.environ.get("PORT", 8080))
     site = web.TCPSite(runner, "0.0.0.0", port)
+    await site.start()
     
-    logger.info(f"Бот запущен на порту {port}")
-    await asyncio.gather(
-        site.start(),
-        dp.start_polling(bot)
-    )
+    logger.info(f"Веб-сервер запущен на порту {port}")
+    
+    # Запуск бота
+    logger.info("Бот начинает опрос Telegram...")
+    await dp.start_polling(bot)
 
 if __name__ == "__main__":
     asyncio.run(main())
