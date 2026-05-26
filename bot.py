@@ -121,7 +121,7 @@ async def schedule_daily_jobs():
 async def cmd_start(message: types.Message):
     chats.add(message.chat.id)
     save_chats(chats)
-    await message.answer(f"Привет! Я буду присылать полное расписание группы {GROUP_NAME} за 30 минут до начала первой пары.")
+    await message.answer(f"Привет! Я буду присылать расписание для группы {GROUP_NAME} за 30 минут до начала каждой пары.")
 
 @dp.message(Command("today"))
 async def cmd_today(message: types.Message):
